@@ -35,6 +35,8 @@ static const QString GLOBALSKEY = "_GLOBAL_DEFAULTS";
 
 TrayItem::TrayItem(windowid_t window, const TrayItemOptions &args)
 {
+    m_appNameResolved = false;
+
     m_wantsAttention = false;
     m_iconified = false;
     m_customIcon = false;
@@ -51,7 +53,21 @@ TrayItem::TrayItem(windowid_t window, const TrayItemOptions &args)
     m_desktop = XLibUtil::getWindowDesktop(m_window);
 
     readDockedAppName();
-    m_settings.loadSettings(m_dockedAppName, args);
+
+    // For Chrome/Chromium PWAs, m_dockedAppName may not be resolved to its
+    // precise per-PWA value yet (the window title might not be available at
+    // construction time, see readDockedAppName()). m_windowClass however is
+    // always available immediately and is unique per PWA, so settings are
+    // keyed on it instead to avoid PWAs sharing each other's saved
+    // preferences. Other applications keep using m_dockedAppName as before.
+    QString settingsKey = m_windowClass.startsWith("crx_") ? m_windowClass : m_dockedAppName;
+    m_settings.loadSettings(settingsKey, args);
+
+    // Seed m_lastTitle with the window's current title before the first
+    // updateTitle() call, so that the initial docking doesn't trigger a
+    // spurious notification balloon (only real title *changes* should).
+    m_lastTitle = XLibUtil::getWindowTitle(m_window);
+
     updateTitle();
 
     if (!m_settings.getIconPath().isEmpty()) {
@@ -125,13 +141,26 @@ bool TrayItem::xcbEventFilter(void *message)
 
             static atom_t WM_NAME = XLibUtil::getAtom("WM_NAME");
             static atom_t WM_ICON = XLibUtil::getAtom("WM_ICON");
+            static atom_t NET_WM_ICON = XLibUtil::getAtom("_NET_WM_ICON");
             static atom_t WM_STATE = XLibUtil::getAtom("WM_STATE");
             static atom_t _NET_WM_DESKTOP = XLibUtil::getAtom("_NET_WM_DESKTOP");
 
             atom_t property = static_cast<atom_t>(reinterpret_cast<xcb_property_notify_event_t *>(event)->atom);
             if (property == WM_NAME) {
-                updateTitle();
-            } else if (property == WM_ICON) {
+                QString newTitle = XLibUtil::getWindowTitle(m_window);
+                if (!newTitle.isEmpty()) {
+                    if (!m_appNameResolved)
+                        readDockedAppName();
+
+                    updateTitle();
+                }
+            } else if (property == WM_ICON || property == NET_WM_ICON) {
+                // Chrome/Chromium PWAs set _NET_WM_ICON (EWMH), not the
+                // legacy WM_ICON (ICCCM) that this filter originally only
+                // watched, and may only set it after the window is already
+                // mapped. Watching _NET_WM_ICON too ensures updateIcon() is
+                // retried once the real icon becomes available, instead of
+                // being stuck on the missing-icon placeholder.
                 updateIcon();
             } else if (property == _NET_WM_DESKTOP) {
                 m_desktop = XLibUtil::getWindowDesktop(m_window);
@@ -489,6 +518,29 @@ void TrayItem::readDockedAppName()
     if (isBadWindow())
         return;
 
+    m_windowClass = XLibUtil::getWindowClassName(m_window);
+
+    // Chrome/Chromium PWAs all share the same generic WM_CLASS res_class
+    // (e.g. "Google-chrome"), which makes getAppName() useless for telling
+    // multiple docked PWAs apart. They can be identified by the "crx_" prefix
+    // on res_name (m_windowClass). In that case, fall back to the window's
+    // title, which is specific to the PWA (e.g. "Google Chat - Chat").
+    //
+    // The title may not be available yet at construction time (Chrome can map
+    // the window before setting WM_NAME/_NET_WM_NAME), in which case we keep
+    // the generic name for now and retry once the title becomes available
+    // (see xcbEventFilter()).
+    if (m_windowClass.startsWith("crx_")) {
+        QString title = XLibUtil::getWindowTitle(m_window);
+        if (!title.isEmpty()) {
+            m_dockedAppName = title;
+            m_appNameResolved = true;
+            return;
+        }
+    } else {
+        m_appNameResolved = true;
+    }
+
     m_dockedAppName = XLibUtil::getAppName(m_window);
 }
 
@@ -500,8 +552,22 @@ void TrayItem::updateTitle()
 
     QString title = XLibUtil::getWindowTitle(m_window);
 
-    setToolTip(QString("%1 [%2]").arg(title).arg(m_dockedAppName));
-    if (!m_settings.getQuiet()) {
+    // Omit the "[appName]" suffix when it's identical to the title (e.g. for
+    // PWAs, where m_dockedAppName is itself derived from the window title),
+    // since it would otherwise be a redundant duplicate.
+    if (title.isEmpty() || title == m_dockedAppName)
+        setToolTip(m_dockedAppName);
+    else
+        setToolTip(QString("%1 [%2]").arg(title).arg(m_dockedAppName));
+
+    // Chrome/Chromium PWAs already produce their own native desktop
+    // notifications independently of window title changes. Showing a KDocker
+    // balloon on top of that would be redundant, so it's skipped entirely
+    // for PWAs.
+    bool isPwa = m_windowClass.startsWith("crx_");
+
+    if (!isPwa && !m_settings.getQuiet() && title != m_lastTitle) {
+        m_lastTitle = title;
         // Using nonZeroBalloonTimeout because previous versions of KDocker settings wouldn't
         // use Quiet as a separate value and instead would set the time to 0.
         showMessage(m_dockedAppName, title, QSystemTrayIcon::Information, m_settings.nonZeroBalloonTimeout());
@@ -558,8 +624,10 @@ void TrayItem::createContextMenu()
     iconsMenu->addAction(QIcon(":/menu/seticon.png"), tr("Set icon..."), this, &TrayItem::selectCustomIcon);
     iconsMenu->addAction(QIcon(":/menu/clearicon.png"), tr("Clear icon"), this, &TrayItem::clearCustomIcon);
     iconsMenu->addSeparator();
-    iconsMenu->addAction(QIcon(":/menu/setaicon.png"), tr("Set attention icon..."), this, &TrayItem::selectAttentionIcon);
-    iconsMenu->addAction(QIcon(":/menu/clearaicon.png"), tr("Clear attention icon"), this, &TrayItem::clearAttentionIcon);
+    iconsMenu->addAction(QIcon(":/menu/setaicon.png"), tr("Set attention icon..."), this,
+                         &TrayItem::selectAttentionIcon);
+    iconsMenu->addAction(QIcon(":/menu/clearaicon.png"), tr("Clear attention icon"), this,
+                         &TrayItem::clearAttentionIcon);
     optionsMenu->addSeparator();
 
     QAction *action;

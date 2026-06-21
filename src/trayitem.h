@@ -126,6 +126,19 @@ private:
     windowid_t m_window;
     long m_desktop;
     QString m_dockedAppName;
+    // Raw WM_CLASS instance name (res_name). Used as a stable technical
+    // identifier (e.g. as a settings key) for Chrome/Chromium PWAs, which
+    // all share the same generic res_class. Never shown to the user.
+    // See XLibUtil::getWindowClassName().
+    QString m_windowClass;
+    // False until readDockedAppName() has successfully resolved a precise
+    // display name for a PWA (i.e. its window title was available). Used to
+    // retry resolution once the title becomes available, without
+    // repeatedly overwriting m_dockedAppName afterwards.
+    bool m_appNameResolved;
+    // Title last shown in a notification balloon, used to detect actual
+    // title *changes* rather than re-notifying on the initial title read.
+    QString m_lastTitle;
 
     QMenu m_contextMenu;
     // Owned and managed by m_contextMenu

@@ -42,9 +42,28 @@ bool ScannerSearch::hasExpired()
 }
 
 ScannerSearchPid::ScannerSearchPid(const QString &launchCommand, pid_t pid, const TrayItemOptions &config,
-                                   uint64_t timeout, bool checkNormality)
-    : ScannerSearch(config, timeout, checkNormality), m_launchCommand(launchCommand), m_pid(pid)
-{}
+                                   uint64_t timeout, bool checkNormality, const QList<windowid_t> &existingWindows)
+    : ScannerSearch(config, timeout, checkNormality), m_launchCommand(launchCommand), m_pid(pid),
+      m_existingWindows(existingWindows)
+{
+    m_fallbackTimer.start();
+}
+
+bool ScannerSearchPid::shouldFallbackToNewWindow()
+{
+    // Chrome/Chromium PWAs share a single backend process for all PWA
+    // windows of a given profile, so the PID we observe at launch time
+    // (the initial "google-chrome" process) is never the PID that ends up
+    // owning the new window — pidToWid() can't find it. After a short
+    // grace period without a PID match, fall back to looking for a new
+    // window that appeared since launch (see Scanner::checkPid()).
+    return m_fallbackTimer.hasExpired(1500);
+}
+
+const QList<windowid_t> &ScannerSearchPid::existingWindowsSnapshot()
+{
+    return m_existingWindows;
+}
 
 const QString ScannerSearchPid::launchCommand()
 {

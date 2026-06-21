@@ -322,6 +322,31 @@ windowid_t XLibUtil::findWindow(bool checkNormality, const QRegularExpression &e
     return findWindowEx(getDisplay(), getDefaultRootWindow(), checkNormality, ename, dockedWindows);
 }
 
+static void getAllWindowsEx(Display *display, Window window, QList<windowid_t> &windows)
+{
+    Window root, parent;
+    Window *children;
+    unsigned int nchildren;
+
+    if (XQueryTree(display, window, &root, &parent, &children, &nchildren) == 0)
+        return;
+
+    for (unsigned int i = 0; i < nchildren; i++) {
+        windows.append(static_cast<windowid_t>(children[i]));
+        getAllWindowsEx(display, children[i], windows);
+    }
+
+    if (children)
+        XFree(children);
+}
+
+QList<windowid_t> XLibUtil::getAllWindows()
+{
+    QList<windowid_t> windows;
+    getAllWindowsEx(getDisplay(), getDefaultRootWindow(), windows);
+    return windows;
+}
+
 // Sends a given ClientMessage to a window.
 static void sendMessage(Display *display, Window to, Window window, Atom type, int format, long mask, void *data,
                         int size)
@@ -730,7 +755,8 @@ static QPixmap getWindowIconNetWMIcon(windowid_t window)
     unsigned char *data = nullptr;
 
     if (XGetWindowProperty(display, window, netWmIcon, 0, LONG_MAX, false, XA_CARDINAL, &actualType, &actualFormat,
-                &nItems, &bytesAfter, &data) != Success || data == NULL)
+                           &nItems, &bytesAfter, &data) != Success ||
+        data == NULL)
         return appIcon;
 
     if (actualFormat != 32)
@@ -831,12 +857,66 @@ QString XLibUtil::getAppName(windowid_t window)
     return name;
 }
 
+QString XLibUtil::getWindowClassName(windowid_t window)
+{
+    XClassHint ch;
+    memset(&ch, 0, sizeof(ch));
+    QString className;
+
+    if (XGetClassHint(getDisplay(), window, &ch)) {
+        // res_name is the instance name. For most applications this is generic
+        // (e.g. the same as res_class), but Chrome/Chromium based PWAs set this
+        // to a unique value per PWA (e.g. "crx_<app-id>"), making it useful as
+        // a stable per-window technical identifier.
+        if (ch.res_name) {
+            className = QString(ch.res_name);
+        }
+
+        if (ch.res_class) {
+            XFree(ch.res_class);
+        }
+        if (ch.res_name) {
+            XFree(ch.res_name);
+        }
+    }
+
+    return className;
+}
+
 QString XLibUtil::getWindowTitle(windowid_t window)
 {
+    Display *display = getDisplay();
+
+    // Prefer _NET_WM_NAME (EWMH, UTF8_STRING) over the legacy WM_NAME
+    // (ICCCM, STRING/Latin-1). Modern applications, including Chrome and
+    // Chrome/Chromium based PWAs, set _NET_WM_NAME but may not set a
+    // WM_NAME that XFetchName() can read (e.g. when the title contains
+    // characters outside Latin-1, or simply because the application only
+    // bothers with the modern property).
+    static Atom netWmName = XInternAtom(display, "_NET_WM_NAME", false);
+    static Atom utf8String = XInternAtom(display, "UTF8_STRING", false);
+
+    Atom actualType;
+    int actualFormat;
+    unsigned long nItems, bytesAfter;
+    unsigned char *data = nullptr;
+
+    if (XGetWindowProperty(display, window, netWmName, 0, LONG_MAX, false, utf8String, &actualType, &actualFormat,
+                           &nItems, &bytesAfter, &data) == Success &&
+        data != nullptr)
+    {
+        QString netTitle = QString::fromUtf8(reinterpret_cast<const char *>(data), static_cast<int>(nItems));
+        XFree(data);
+        if (!netTitle.isEmpty())
+            return netTitle;
+    }
+
+    // Fall back to the legacy WM_NAME property for applications that don't
+    // set _NET_WM_NAME.
     char *windowName = 0;
     QString title;
 
-    XFetchName(getDisplay(), window, &windowName);
+    XFetchName(display, window, &windowName);
     title = windowName;
 
     if (windowName)

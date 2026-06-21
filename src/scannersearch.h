@@ -24,6 +24,7 @@
 #include "xlibtypes.h"
 
 #include <QElapsedTimer>
+#include <QList>
 #include <QRegularExpression>
 #include <QString>
 
@@ -48,14 +49,18 @@ class ScannerSearchPid : public ScannerSearch
 {
 public:
     ScannerSearchPid(const QString &launchCommand, pid_t pid, const TrayItemOptions &config, uint64_t timeout,
-                     bool checkNormality);
+                     bool checkNormality, const QList<windowid_t> &existingWindows);
 
     const QString launchCommand();
     pid_t pid();
+    bool shouldFallbackToNewWindow();
+    const QList<windowid_t> &existingWindowsSnapshot();
 
 private:
     QString m_launchCommand;
     pid_t m_pid;
+    QList<windowid_t> m_existingWindows;
+    QElapsedTimer m_fallbackTimer;
 };
 
 class ScannerSearchTitle : public ScannerSearch

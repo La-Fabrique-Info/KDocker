@@ -77,6 +77,11 @@ public:
     static windowid_t pidToWid(bool checkNormality, pid_t epid);
     static windowid_t findWindow(bool checkNormality, const QRegularExpression &ename,
                                  QList<windowid_t> dockedWindows = QList<windowid_t>());
+    // Returns the ids of every window currently known to the X server (the
+    // full window tree under the root window). Used by the launch-by-PID
+    // fallback to snapshot existing windows before launching a new process,
+    // see Scanner::enqueueLaunch().
+    static QList<windowid_t> getAllWindows();                                
 
     // Get the currently focused window.
     static windowid_t getActiveWindow();
@@ -104,6 +109,11 @@ public:
 
     static QPixmap getWindowIcon(windowid_t window);
     static QString getAppName(windowid_t window);
+    // Returns the raw WM_CLASS instance name (res_name), e.g. "crx_<app-id>" for
+    // Chrome PWAs. Unlike getAppName() (which returns res_class, the generic
+    // application class), this is unique per PWA and intended for internal
+    // matching purposes, not for display to the user.
+    static QString getWindowClassName(windowid_t window);
     static QString getWindowTitle(windowid_t window);
 
     static atom_t getAtom(const char *name);

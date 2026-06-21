@@ -18,6 +18,7 @@
  */
 
 #include "scanner.h"
+#include "kdockerdebug.h"
 #include "trayitemmanager.h"
 #include "xlibtypes.h"
 #include "xlibutil.h"
@@ -55,6 +56,10 @@ void Scanner::enqueueLaunch(const QString &launchCommand, const QStringList &arg
     if (maxTime == 0)
         maxTime = 1;
 
+    // Snapshot existing windows before launching, used as a fallback if the
+    // PID-based search fails (see ScannerSearchPid::shouldFallbackToNewWindow).
+    QList<windowid_t> existingWindows = XLibUtil::getAllWindows();
+
     // Launch the requested application.
     qint64 pid;
     if (!QProcess::startDetached(launchCommand, arguments, "", &pid)) {
@@ -65,7 +70,8 @@ void Scanner::enqueueLaunch(const QString &launchCommand, const QStringList &arg
     if (!searchPattern.pattern().isEmpty()) {
         m_searchTitle.append(ScannerSearchTitle(searchPattern, config, maxTime, checkNormality));
     } else {
-        m_searchPid.append(ScannerSearchPid(launchCommand, static_cast<pid_t>(pid), config, maxTime, checkNormality));
+        m_searchPid.append(
+            ScannerSearchPid(launchCommand, static_cast<pid_t>(pid), config, maxTime, checkNormality, existingWindows));
     }
     m_timer.start();
 }
@@ -85,8 +91,45 @@ void Scanner::checkPid()
         if (window != 0) {
             emit windowFound(window, search.config());
             m_searchPid.remove(i);
-        } else if (search.hasExpired()) {
-            QMessageBox::warning(nullptr, tr("Error"), tr("Could not find a window for '%1'").arg(search.launchCommand()));
+            continue;
+        }
+
+        // PID-based matching failed. This can happen with Chrome/Chromium
+        // PWAs, which share a single backend process per profile: the PID
+        // observed at launch never ends up owning the new window. Fall back
+        // to detecting a new window that appeared since launch.
+        if (search.shouldFallbackToNewWindow()) {
+            DEBUG_LOG << "Fallback active, searching for new windows...";
+
+            QList<windowid_t> currentWindows = XLibUtil::getAllWindows();
+            const QList<windowid_t> &snapshot = search.existingWindowsSnapshot();
+            bool found = false;
+
+            for (windowid_t w : currentWindows) {
+                if (snapshot.contains(w))
+                    continue;
+                if (!XLibUtil::isValidWindowId(w))
+                    continue;
+                if (search.checkNormality() && !XLibUtil::isNormalWindow(w))
+                    continue;
+                if (m_manager->dockedWindows().contains(w))
+                    continue;
+
+                DEBUG_LOG << "Docking window found:" << w;
+
+                emit windowFound(w, search.config());
+                m_searchPid.remove(i);
+                found = true;
+                break;
+            }
+
+            if (found)
+                continue;
+        }
+
+        if (search.hasExpired()) {
+            QMessageBox::warning(nullptr, tr("Error"),
+                                 tr("Could not find a window for '%1'").arg(search.launchCommand()));
             m_searchPid.remove(i);
         }
     }
@@ -104,7 +147,8 @@ void Scanner::checkTitle()
             emit windowFound(window, search.config());
             m_searchTitle.remove(i);
         } else if (search.hasExpired()) {
-            QMessageBox::warning(nullptr, tr("Error"), tr("Could not find a window matching for '%1'").arg(searchPattern.pattern()));
+            QMessageBox::warning(nullptr, tr("Error"),
+                                 tr("Could not find a window matching for '%1'").arg(searchPattern.pattern()));
             m_searchTitle.remove(i);
         }
     }
