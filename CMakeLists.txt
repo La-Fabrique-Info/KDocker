@@ -61,6 +61,7 @@ set(SOURCES
     src/commandlineargs.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/constants.cpp
     src/grabinfo.cpp
+    src/kdockerdebug.cpp
     src/main.cpp
     src/scanner.cpp
     src/scannersearch.cpp

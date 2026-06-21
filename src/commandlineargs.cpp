@@ -24,7 +24,7 @@
 #include <QStringList>
 
 bool CommandLineArgs::processArgs(const QStringList &arguments, Command &command, TrayItemOptions &config,
-                                  bool &keepRunning)
+                                  bool &keepRunning, bool &debugMode)
 {
     QCommandLineParser parser;
 
@@ -64,6 +64,7 @@ bool CommandLineArgs::processArgs(const QStringList &arguments, Command &command
         {{"r", "skip-pager"}, "Remove this application from the pager"},
         {{"s", "sticky"}, "Make the window sticky (appears on all desktops)"},
         {{"t", "skip-taskbar"}, "Remove this application from the taskbar"},
+        {"debug", "Enable verbose debug logging"},
         {"no-iconify-docking", "Don't iconify the window when docking"},
         // Don't use v or version because they're already handled by the parser object.
         {{"w", "window-id"}, "Window id of the application to dock. Hex number formatted (0x###...)", "window-id"},
@@ -82,6 +83,8 @@ bool CommandLineArgs::processArgs(const QStringList &arguments, Command &command
     keepRunning = false;
     if (parser.isSet("keep-running"))
         keepRunning = true;
+
+    debugMode = parser.isSet("debug");
 
     return true;
 }

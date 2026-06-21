@@ -23,6 +23,7 @@
 #include "commandlineargs.h"
 #include "constants.h"
 #include "kdocker_adaptor.h"
+#include "kdockerdebug.h"
 #include "trayitemmanager.h"
 #include "xlibutil.h"
 
@@ -141,9 +142,12 @@ int main(int argc, char *argv[])
     Command command;
     TrayItemOptions config;
     bool keepRunning = false;
-    if (!CommandLineArgs::processArgs(app.arguments(), command, config, keepRunning))
+    bool debugMode = false;
+
+    if (!CommandLineArgs::processArgs(app.arguments(), command, config, keepRunning, debugMode))
         return 1;
 
+    KDockerDebug::setEnabled(debugMode);
     TrayItemManager trayItemManager;
     app.setTrayItemManagerInstance(&trayItemManager);
 

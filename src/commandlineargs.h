@@ -28,7 +28,8 @@
 class CommandLineArgs
 {
 public:
-    static bool processArgs(const QStringList &arguments, Command &command, TrayItemOptions &config, bool &keepRunning);
+    static bool processArgs(const QStringList &arguments, Command &command, TrayItemOptions &config, bool &keepRunning,
+                            bool &debugMode);
 
 private:
     static bool validateParserArgs(const QCommandLineParser &parser);
